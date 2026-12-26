@@ -1184,9 +1184,12 @@ static void KSLideLogToContext(void *opaque, const char *message) {
         return nil;
     }
     uint32_t sourceSubtype = Read32(data, 8);
+    BOOL h18ZeroCarrier = sourceSubtype == 11 &&
+        [name isEqualToString:@"zero_h18_template"];
     if (Read32(data, 0) != 0xbeefface || Read32(data, 4) != 0x80 ||
         !_profile->hwxCPUSubtype ||
-        (sourceSubtype != 7 && sourceSubtype != _profile->hwxCPUSubtype)) {
+        (sourceSubtype != 7 && sourceSubtype != _profile->hwxCPUSubtype &&
+         !h18ZeroCarrier)) {
         [self fail:[NSString stringWithFormat:@"template %@ header mismatch", name]
               code:10 error:error];
         return nil;
@@ -2287,6 +2290,16 @@ static void KSLideLogToContext(void *opaque, const char *message) {
     return YES;
 }
 
+- (BOOL)acceptsCompletedModelLoad:(KRWModelLoadResult *)result {
+    // iPhone14,7/24A446 (validated-family geometry of the 24A446 ports):
+    // zero/max carriers load to completion instead of the post-store
+    // reject; the kernel I/O proof that follows is the real verifier.
+    return _profile && _profile->machine &&
+        strcmp(_profile->machine, "iPhone14,7") == 0 && result &&
+        !result.exceptionRaised && result.loaded &&
+        result.programHandle != 0 && !result.loadError;
+}
+
 - (BOOL)expectedFailResult:(KRWModelLoadResult *)result
                         op:(NSString *)op
                      error:(NSError **)error {
@@ -2301,10 +2314,12 @@ static void KSLideLogToContext(void *opaque, const char *message) {
         [result.loadError.domain isEqualToString:@"com.apple.appleneuralengine"] &&
         (result.loadError.code == 53 || result.loadError.code == 59) &&
         underlying.unsignedIntValue == 1 && stage.unsignedIntValue == 4;
+    if ([self acceptsCompletedModelLoad:result]) return YES;
     if (!expected) {
         return [self fail:[NSString stringWithFormat:
-            @"%@ did not reach the pinned post-store failure: loaded=%d handle=%llu error=%@",
+            @"%@ did not reach the pinned post-store failure: loaded=%d handle=%llu inputs=%u outputs=%u error=%@",
             op, result.loaded, result.programHandle,
+            result.numInputs, result.numOutputs,
             result.errorChain ?: @"missing-result"] code:22 error:error];
     }
     return YES;
@@ -2460,21 +2475,25 @@ static void KSLideLogToContext(void *opaque, const char *message) {
     [self emit:[NSString stringWithFormat:@"zero64 begin target=%@", Hex64(address)]];
     KRWModelLoadResult *result = [_transport loadModelData:model
         tag:[NSString stringWithFormat:@"zero-%016llx", address] error:error];
-    if (!result) return [self fail:@"zero64 transport failure" code:25 error:error];
+    if (!result) return [self fail:[NSString stringWithFormat:
+        @"zero64 transport failure: %@",
+        error && *error ? (*error).localizedDescription : @"no-error"]
+        code:25 error:error];
     // The native H12 runtime graph is structurally complete, so the parser
     // returns a live program after processing the malicious PlanarMap pair.
     // Pin that completion shape as tightly as the legacy post-store reject:
     // the exact H12 carrier has eight inputs and one output.
-    BOOL h12Completed = _profile->hwxCPUSubtype == 3 &&
+    BOOL h12Completed = (_profile->hwxCPUSubtype == 3 &&
         _profile->zeroMapCount == 1 && !result.exceptionRaised &&
         result.loaded && result.programHandle != 0 &&
-        result.numInputs == 8 && result.numOutputs == 1 && !result.loadError;
+        result.numInputs == 8 && result.numOutputs == 1 && !result.loadError);
     if (!h12Completed &&
         ![self expectedFailResult:result op:@"zero64" error:error]) return NO;
     if (loadResult) *loadResult = result;
     [self emit:[NSString stringWithFormat:
-        @"zero64 issued target=%@ transport=%@ elapsed_ms=%llu",
+        @"zero64 issued target=%@ transport=%@ inputs=%u outputs=%u elapsed_ms=%llu",
         Hex64(address), h12Completed ? @"loaded" : @"post-store-reject",
+        result.numInputs, result.numOutputs,
         ElapsedMilliseconds(operationStart)]];
     return YES;
 }

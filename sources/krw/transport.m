@@ -59,6 +59,8 @@ static NSString *const KRWCloneMLIRBase64 =
     @"L0NvcmUvRmlsZXMvTVBTR3JhcGhVdGlsaXRpZXMubW0ACBUFBQEBCwGLAY0B";
 
 static BOOL KRWNeedsLegacyMPSDialectVersion(void);
+static NSString *KRWSysctlString(const char *name);
+static NSString *KRWCloneTargetArch(void);
 
 static NSData *KRWH12CloneMLIR(void) {
     static NSData *mlir;
@@ -73,7 +75,8 @@ static NSData *KRWH12CloneMLIR(void) {
                                           range:NSMakeRange(0,
                                               retargeted.length)];
         if (decoded.length == 1917 && range.location != NSNotFound) {
-            const char replacement[] = "h12g";
+            const char *replacement = [KRWCloneTargetArch()
+                isEqualToString:@"h14"] ? "h14g" : "h12g";
             [retargeted replaceBytesInRange:range
                                   withBytes:replacement
                                      length:sizeof(replacement) - 1];
@@ -106,6 +109,11 @@ static NSString *KRWSysctlString(const char *name) {
     return [NSString stringWithUTF8String:bytes];
 }
 
+static NSString *KRWCloneTargetArch(void) {
+    NSString *machine = KRWSysctlString("hw.machine");
+    return [machine isEqualToString:@"iPhone14,7"] ? @"h14" : @"h12";
+}
+
 static BOOL KRWNeedsH12CloneTransport(void) {
     NSString *machine = KRWSysctlString("hw.machine");
     NSString *build = KRWSysctlString("kern.osversion");
@@ -123,8 +131,7 @@ static BOOL KRWNeedsH12CloneTransport(void) {
 static BOOL KRWNeedsLegacyMPSDialectVersion(void) {
     // 24A446's ANE compiler ships the MPS dialect at 1.3.13; the pinned
     // envelope was emitted against 1.3.14 and is rejected as too new.
-    return [KRWSysctlString("hw.machine") isEqualToString:@"iPhone12,8"] &&
-        [KRWSysctlString("kern.osversion") isEqualToString:@"24A446"];
+    return [KRWSysctlString("kern.osversion") isEqualToString:@"24A446"];
 }
 
 static NSLock *KRWLoadJournalLock(void) {
@@ -882,13 +889,15 @@ static BOOL KRWDirectLoadClonedModel(
         return nil;
     }
 
+    NSString *cloneArch = KRWCloneTargetArch();
+    NSString *cloneArchUpper = [cloneArch uppercaseString];
     NSDictionary *architectureOptions = @{
-        @"TargetArchitecture": @"h12",
+        @"TargetArchitecture": cloneArch,
         @"UseExtendedMachoFormat": @YES,
     };
     NSDictionary *compilerPlist = @{
         @"all": architectureOptions,
-        @"h12": architectureOptions,
+        cloneArch: architectureOptions,
     };
     NSData *compilerData = [NSPropertyListSerialization
         dataWithPropertyList:compilerPlist
@@ -900,7 +909,9 @@ static BOOL KRWDirectLoadClonedModel(
     NSURL *mlirURL = [packageURL
         URLByAppendingPathComponent:@"main_ANE_region_0_0.bc.mlir"];
     NSURL *carrierURL = [packageURL
-        URLByAppendingPathComponent:@"carrier.H12.espresso.hwx"];
+        URLByAppendingPathComponent:
+            [NSString stringWithFormat:@"carrier.%@.espresso.hwx",
+                cloneArchUpper]];
     BOOL packageReady = compilerData && mlirData &&
         [compilerData writeToURL:compilerURL
                          options:NSDataWritingAtomic error:&setupError] &&
@@ -933,7 +944,7 @@ static BOOL KRWDirectLoadClonedModel(
         @"kANEFModelType": @"kANEFModelANECIR",
         @"kANEFCompilerOptionsFilenameKey": @"compiler_options.plist",
         @"kANEFNetPlistFilenameKey": @"main_ANE_region_0_0.bc.mlir",
-        @"kANEFTargetArchitectureKey": @"h12",
+        @"kANEFTargetArchitectureKey": cloneArch,
         @"kANEFRetainModelsWithoutSourceURLKey": @YES,
     };
     NSError *compileError = nil;
@@ -964,7 +975,9 @@ static BOOL KRWDirectLoadClonedModel(
     NSString *cloneDirectory =
         [compiledInput stringByDeletingLastPathComponent];
     NSString *clonedCarrierPath = [cloneDirectory
-        stringByAppendingPathComponent:@"carrier.H12.espresso.hwx"];
+        stringByAppendingPathComponent:
+            [NSString stringWithFormat:@"carrier.%@.espresso.hwx",
+                cloneArchUpper]];
     NSURL *clonedCarrierURL =
         [NSURL fileURLWithPath:clonedCarrierPath isDirectory:NO];
     NSString *loadKey = [NSString stringWithFormat:

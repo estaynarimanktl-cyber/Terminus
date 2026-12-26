@@ -6,6 +6,9 @@
   commit `e015c73aee6c2d3f6b0aad3fa629fe4c0429b7a6` (MIT).
 - `partial` is from [dhinakg/partial](https://github.com/dhinakg/partial),
   commit `31667c15c069333400432fb0e367ac4787ec5ce0` (MIT).
+- `tools/offsetfinder2/tools/compile_seed.mm` is based on
+  [freedomtan/coreml_to_ane_hwx](https://github.com/freedomtan/coreml_to_ane_hwx)
+  (`mil_to_hwx`, BSD-3-Clause).
 
 The source is compiled directly into Terminus. Local changes are limited to
 bounded network waits, HTTP response validation, and include paths used by the
