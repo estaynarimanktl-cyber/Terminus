@@ -14,7 +14,9 @@ jobs:
       - name: build
         run: |
           xcodebuild -project demo/Demo.xcodeproj -scheme Demo -configuration Release -sdk iphoneos CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build 2>&1 | tail -20
-          APP=$(find ~/Library/Developer/Xcode/DerivedData -name 'Demo.app' -path '*Release-iphoneos*' | head -1)
+          APP=$(find ~/Library/Developer/Xcode/DerivedData -path '*Build/Products/Release-iphoneos/Demo.app' -type d | head -1)
+          ls -la "$APP"
+          test -f "$APP/Demo" || { echo "Demo binary missing in $APP"; exit 1; }
           echo "APP=$APP"
           mkdir -p Payload
           cp -r "$APP" Payload/Demo.app
