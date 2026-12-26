@@ -987,6 +987,26 @@ static BOOL RCResolveProcByName(const char *wanted, uint64_t slide,
                                 uint64_t *procOut, pid_t *pidOut,
                                 NSError **error) {
     const KRWDuoRemoteCallOffsets *o = &kKRWDuoRemoteCallOffsetsCurrent;
+    if (!o->allproc) {
+        /* No static allproc for this kernel (iPhone14,7/24A446): scan pids
+         * through the validated pid_hash path and compare p_comm. */
+        for (pid_t pid = 1; pid < 1024; ++pid) {
+            uint64_t proc = 0;
+            NSError *probeError = nil;
+            if (!RCResolveProcByPID(pid, slide, &proc, &probeError)) continue;
+            char name[17] = {0};
+            if (!RCRead(proc + o->proc_name, name, sizeof(name) - 1, &probeError,
+                        @"proc.p_comm (pid_hash fallback)")) continue;
+            if (strncmp(name, wanted, sizeof(name) - 1) == 0) {
+                *procOut = proc;
+                if (pidOut) *pidOut = pid;
+                return YES;
+            }
+        }
+        if (error) *error = RCError(24, [NSString stringWithFormat:
+            @"process %s was absent (pid_hash scan)", wanted]);
+        return NO;
+    }
     uint64_t raw = 0;
     if (!wanted || !*wanted ||
         !RCRead64(o->allproc + slide, &raw, error,
